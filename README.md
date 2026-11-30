@@ -1,0 +1,58 @@
+# PREDICT-GRID
+
+TanStack Start + React + TypeScript migration of the supplied live API research prototype. The Python server is no longer required.
+
+## Local development
+
+Requires Node 22.12+ (Node 24 recommended).
+
+```sh
+npm ci
+# .env is already prepared locally. For a fresh checkout:
+cp .env.example .env
+npm run dev
+```
+
+Open the local URL printed by Vite (port 3000 by default; an available port is selected if occupied). Fill `.env` with your own credentials and restart the dev server after changes:
+
+- `GROQ_API_KEY`: AI explanations; `GROQ_MODEL`: supported model identifier.
+- `FRED_API_KEY`: commodity price context.
+- `EIA_API_KEY`: electricity market context.
+- `NWS_USER_AGENT`: descriptive application name and real contact address.
+
+NOAA and USGS need no API keys. `.env` is ignored by Git. Keys stay on the server; never prefix them with `VITE_` or store them in localStorage. Vite loads the local server environment through dotenv in its configuration.
+
+## Pages and local access
+
+- `/`: public landing page explaining project inputs, external signals, mitigation planning, and research limitations.
+- `/login`: name/email entry for a local prototype session. No password is collected, no account is created, and no email is sent.
+- `/dashboard`: project workspace. Without a local session, browser navigation redirects to `/login`. Sign out clears the session and leaves project records intact.
+
+The session uses sessionStorage and survives reloads in that tab. Projects continue to use localStorage and are shared across local sessions in the same browser origin. This entry flow is not secure authentication and does not protect server functions. Production accounts require a server-backed identity provider.
+
+## Persistence
+
+Project records live in localStorage, independently per browser origin/profile. Three synthetic seed projects are supplied in code. Each new project gets a UUID and its own versioned storage key; additions from separate tabs cannot overwrite a shared portfolio array. Other tabs reload project data on storage events. Saving reports storage failures. Invalid stored data is not silently erased.
+
+Clearing site data removes added projects. This version does not include cloud sync, user accounts, or migration of the old Python `projects.json`. There is no shared server project file.
+
+## Review fixes
+
+- Generic provider errors omit credentials, URLs, and raw exception text.
+- One TypeScript engine calculates all forecast and scenario metrics, including schedule pressure for projects ahead of schedule.
+- Refreshed NOAA alerts feed dashboard, forecast, and optimization scores consistently. USGS, FRED, and EIA remain contextual.
+- AI rechecks NOAA server-side, calculates its own assessment, and displays the exact score used in the explanation.
+- Switching projects clears feed, scenario, and AI results. Request generation checks discard responses for previous selections and superseded refresh requests.
+- Separate localStorage records and UUIDs replace unsafe JSON read/modify/write persistence.
+
+## Verification
+
+```sh
+npm test
+npm run build
+npm run typecheck
+```
+
+The build generates `src/routeTree.gen.ts`. Regression tests cover forecast consistency, schedule clamping, constrained optimization, browser persistence, and sanitized provider failures. Live keyed integrations require your actual credentials and provider access.
+
+The scoring rules, control effectiveness, and recovery days are illustrative, untrained and uncalibrated. Scores are not probabilities. AI requests send the selected project and question to Groq when you click Generate; submit only authorized project data. No engineering or utility approval is granted by the software.
