@@ -4,7 +4,7 @@ TanStack Start + React + TypeScript migration of the supplied live API research 
 
 ## Local development
 
-Requires Node 22.12+ (Node 24 recommended).
+Requires Node 24 (also pinned for the Vercel server runtime).
 
 ```sh
 npm ci
@@ -56,3 +56,9 @@ npm run typecheck
 The build generates `src/routeTree.gen.ts`. Regression tests cover forecast consistency, schedule clamping, constrained optimization, browser persistence, and sanitized provider failures. Live keyed integrations require your actual credentials and provider access.
 
 The scoring rules, control effectiveness, and recovery days are illustrative, untrained and uncalibrated. Scores are not probabilities. AI requests send the selected project and question to Groq when you click Generate; submit only authorized project data. No engineering or utility approval is granted by the software.
+
+## Vercel deployment
+
+The Nitro Vite adapter builds the server into Vercel Functions and places browser assets in `.vercel/output/static`. `vercel.json` selects the TanStack Start framework preset. Use `npm run build` and keep the Vercel Output Directory override disabled; deploying `dist/client` alone cannot serve SSR routes or server functions.
+
+Set the repository root as the Root Directory. Add API keys in Vercel Environment Variables using the names from `.env.example`, without a `VITE_` prefix. Redeploy after changing environment variables. Missing optional provider keys do not prevent the landing page or local workspace from loading.
