@@ -14,6 +14,8 @@ export const projectSchema = z.object({
   procurement_delay_days: z.number().min(0).max(365),
   crew_availability_pct: z.number().min(0).max(100),
   outage_constraint: z.boolean(),
+  mitigation_budget: z.number().finite().min(0).max(100000000).optional(),
+  mitigation_hours: z.number().finite().min(0).max(100000).optional(),
   status: z.string(),
   demo: z.boolean(),
 });
@@ -137,7 +139,7 @@ export function forecast(p: Project, weather?: Weather) {
     crew = 100 - p.crew_availability_pct,
     cost = Math.max(0, p.cost_variance_pct),
     external =
-      weather?.status === "live"
+      weather?.status === "live" || weather?.status === "synthetic"
         ? Math.min(3, Math.max(0, weather.count ?? 0))
         : 0;
   return {
@@ -163,6 +165,7 @@ export function forecast(p: Project, weather?: Weather) {
     cost_pressure_pct: round(cost + 0.028 * lead, 2),
     active_weather_alerts: external,
     external_data_used: weather?.status === "live",
+    synthetic_data_used: weather?.status === "synthetic",
     calibrated: false,
   };
 }
@@ -211,6 +214,7 @@ export function optimize(
   budget: number,
   hours: number,
   weather?: Weather,
+  eligibleActions?: string[],
 ) {
   const candidates = Array.from({ length: 2 ** CONTROLS.length }, (_, mask) =>
     scenario(
@@ -220,7 +224,13 @@ export function optimize(
       CONTROLS.filter((_, i) => mask & (1 << i)).map((c) => c.id),
       weather,
     ),
-  ).filter((s) => s.budget_feasible && s.hours_feasible);
+  ).filter(
+    (s) =>
+      s.budget_feasible &&
+      s.hours_feasible &&
+      (eligibleActions === undefined ||
+        s.selected.every((c) => eligibleActions.includes(c.id))),
+  );
   return candidates.sort(
     (a, b) =>
       a.risk_score_after - b.risk_score_after || a.budget_used - b.budget_used,

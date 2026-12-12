@@ -36,6 +36,22 @@ Project records live in localStorage, independently per browser origin/profile. 
 
 Clearing site data removes added projects. This version does not include cloud sync, user accounts, or migration of the old Python `projects.json`. There is no shared server project file.
 
+## Delivery simulation
+
+Register a project with a separate **mitigation budget** and **available staff-hours**, then choose **Register & simulate**. The dashboard opens Delivery Simulation and immediately evaluates the baseline. Existing projects can use the Delivery Simulation tab; older records retain compatibility and default to $600,000 / 220 staff-hours until a run is configured.
+
+- **Run:** creates a new synthetic run from a copy of the registered baseline. After stopping or completing, Run new simulation replaces the last run for this project.
+- **Pause / Resume:** freeze every input, day, score, recommendation, and event, then continue from that state.
+- **Stop:** ends playback and retains the last results and timeline in localStorage. Stopped runs cannot resume; start a new run to simulate again.
+- **Speed:** 1× advances one simulated day every four seconds; 2× every two seconds; 4× every second. Runs finish at 120 simulated days or 100% simulated progress.
+- **Automatic updates:** supplier delay, crew availability, synthetic weather, schedule/cost pressure, progress, and outage constraints change in a repeatable ten-event sequence. This is scripted demonstration data, not a stochastic prediction or a connection to a utility feed.
+- **Automatic recommendations:** all 32 control combinations are evaluated after each event, subject to the run's resource limits and the applicability of each action. For example, an outage-window recommendation is eligible only while a simulated outage constraint is active. Recommendations are never executed against real projects, and owner approvals remain mandatory.
+- **Inspection:** compare registered versus simulated inputs, risk before/after proposed mitigations, a risk history chart, and a timestamped synthetic event timeline.
+
+Simulation snapshots use a separate `predict-grid:v1:simulation:<project-id>` localStorage key. Registration records are never modified by playback. Leaving the simulation view, changing projects, signing out, or hiding the browser tab pauses the run. Reload restores its latest snapshot paused rather than advancing time in the background. Tabs receiving changes to the same simulation adopt the saved snapshot paused; Resume takes control. Browser-storage failures pause playback and show an error. Clearing site data removes saved runs.
+
+Actual NOAA, USGS, FRED, and EIA observations remain separate under Live Intelligence. Synthetic weather contributes to simulation scores without setting `external_data_used`; it is explicitly marked `synthetic_data_used`. Simulation playback does not call Groq or external data APIs.
+
 ## Review fixes
 
 - Generic provider errors omit credentials, URLs, and raw exception text.

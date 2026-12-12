@@ -1,5 +1,11 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   CONTROLS,
   SEEDS,
@@ -10,6 +16,7 @@ import {
   type Feed,
   type Project,
 } from "../lib/core";
+import { ProjectSimulation } from "../components/ProjectSimulation";
 import { getConfiguration, getFeeds, getExplanation } from "../lib/providers";
 import { readProjects, saveProject, STORAGE_PREFIX } from "../lib/storage";
 import {
@@ -47,6 +54,7 @@ const tabs = [
   ["overview", "▦", "Command Center"],
   ["projects", "▤", "Project Portfolio"],
   ["forecast", "◉", "Predictive Risk"],
+  ["simulation", "◷", "Delivery Simulation"],
   ["optimize", "◈", "Resource Optimizer"],
   ["feeds", "↗", "Live Intelligence"],
   ["ai", "✧", "Groq AI Advisor"],
@@ -89,6 +97,8 @@ function Dashboard({
     [question, setQuestion] = useState(
       "Explain the highest execution risks and propose mitigation options for qualified review.",
     );
+  const [autoSimulation, setAutoSimulation] = useState<string | null>(null);
+  const consumeAutoSimulation = useCallback(() => setAutoSimulation(null), []);
   const generation = useRef(0),
     feedSequence = useRef(0),
     aiSequence = useRef(0);
@@ -129,6 +139,7 @@ function Dashboard({
     feedSequence.current++;
     aiSequence.current++;
     setCurrent(id);
+    setAutoSimulation(null);
     setFeedState(null);
     setResult(null);
     setAnswer("");
@@ -210,6 +221,8 @@ function Dashboard({
       "cost_variance_pct",
       "procurement_delay_days",
       "crew_availability_pct",
+      "mitigation_budget",
+      "mitigation_hours",
     ])
       data[k] = Number(data[k]);
     try {
@@ -223,6 +236,8 @@ function Dashboard({
       saveProject(localStorage, item);
       setProjects(readProjects(localStorage));
       select(item.id);
+      setAutoSimulation(item.id);
+      setTab("simulation");
       form.reset();
     } catch (e) {
       setError(
@@ -361,11 +376,13 @@ function Dashboard({
               Sign out
             </button>
             <span className="chip">
-              {feedBusy
-                ? "Querying providers…"
-                : feeds
-                  ? `${Object.values(feeds).filter((x) => x.status === "live").length} / 4 feeds live`
-                  : "Ready to check APIs"}
+              {tab === "simulation"
+                ? "Synthetic simulation"
+                : feedBusy
+                  ? "Querying providers…"
+                  : feeds
+                    ? `${Object.values(feeds).filter((x) => x.status === "live").length} / 4 feeds live`
+                    : "Ready to check APIs"}
             </span>
           </div>
         </header>
@@ -375,8 +392,9 @@ function Dashboard({
               <p className="eyebrow">Infrastructure performance intelligence</p>
               <h1>{tabs.find((t) => t[0] === tab)?.[2]}</h1>
               <p className="subtitle">
-                Predict, prioritize, optimize and deliver critical electricity
-                infrastructure.
+                {tab === "simulation"
+                  ? "Watch synthetic conditions change and inspect the system’s automatic response."
+                  : "Predict, prioritize, optimize and deliver critical electricity infrastructure."}
               </p>
             </div>
             <div className="right">
@@ -392,13 +410,15 @@ function Dashboard({
                   </option>
                 ))}
               </select>
-              <button
-                className="btn secondary"
-                onClick={refresh}
-                disabled={feedBusy}
-              >
-                ↻ Refresh sources
-              </button>
+              {tab !== "simulation" && (
+                <button
+                  className="btn secondary"
+                  onClick={refresh}
+                  disabled={feedBusy}
+                >
+                  ↻ Refresh sources
+                </button>
+              )}
             </div>
           </div>
           {error && (
@@ -475,6 +495,14 @@ function Dashboard({
               </div>
             </>
           )}
+          {tab === "simulation" && (
+            <ProjectSimulation
+              key={p.id}
+              project={p}
+              autoStart={autoSimulation === p.id}
+              onAutoStartConsumed={consumeAutoSimulation}
+            />
+          )}
           {tab === "projects" && (
             <div className="rowgrid">
               <section className="panel">
@@ -488,8 +516,9 @@ function Dashboard({
               <section className="panel">
                 <h2>Register new project</h2>
                 <p className="muted small">
-                  Use authorized project information. Saved only in this
-                  browser.
+                  Use authorized project information. After registration, a
+                  synthetic simulation starts automatically. Mitigation
+                  resources are separate from the total project budget.
                 </p>
                 <form onSubmit={add}>
                   <div className="field">
@@ -521,6 +550,20 @@ function Dashboard({
                         ["budget_m", "Budget ($M)", 25, 0.001, 100000],
                         ["duration_months", "Duration (months)", 18, 1, 240],
                         ["progress", "Progress (%)", 30, 0, 100],
+                        [
+                          "mitigation_budget",
+                          "Mitigation budget ($)",
+                          600000,
+                          0,
+                          100000000,
+                        ],
+                        [
+                          "mitigation_hours",
+                          "Available staff-hours",
+                          220,
+                          0,
+                          100000,
+                        ],
                         [
                           "schedule_variance_days",
                           "Schedule variance (days)",
@@ -580,7 +623,7 @@ function Dashboard({
                   </label>
                   <p>
                     <button className="btn" disabled={!ready}>
-                      + Add project
+                      Register & simulate
                     </button>
                   </p>
                 </form>
