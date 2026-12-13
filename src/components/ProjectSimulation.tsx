@@ -1,18 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { forecast, type Project } from "../lib/core";
 import {
-  advanceSimulation,
-  createSimulation,
-  readSimulation,
-  saveSimulation,
   simulationAssessment,
-  transitionSimulation,
-  SIMULATION_PREFIX,
-  SIMULATION_INTERVAL_MS,
   MAX_SIMULATION_DAYS,
   type Simulation,
   type Speed,
 } from "../lib/simulation";
+import type { WorkspaceRuntime } from "../lib/workspace-runtime";
 import "../simulation.css";
 const money = (n: number) =>
   n.toLocaleString("en-US", {
@@ -24,139 +18,36 @@ const score = (n: number) => (n * 100).toFixed(1);
 
 export function ProjectSimulation({
   project,
-  autoStart,
-  onAutoStartConsumed,
-  store,
-  storagePrefix,
+  run,
+  runtime,
+  error,
+  notice,
+  loaded,
+  owned,
 }: {
   project: Project;
-  store: Pick<Storage, "getItem" | "setItem">;
-  storagePrefix: string;
-  autoStart: boolean;
-  onAutoStartConsumed: () => void;
+  run: Simulation | null;
+  runtime: WorkspaceRuntime;
+  error: string;
+  notice: string;
+  loaded: boolean;
+  owned: boolean;
 }) {
-  const [run, setRun] = useState<Simulation | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [budget, setBudget] = useState(
-    String(project.mitigation_budget ?? 600000),
+    String(run?.budget ?? project.mitigation_budget ?? 600000),
   );
-  const [hours, setHours] = useState(String(project.mitigation_hours ?? 220));
-  const [speed, setSpeed] = useState<Speed>(1);
-  const runRef = useRef<Simulation | null>(null);
-  const initial = useRef({ project, autoStart, onAutoStartConsumed });
-  function commit(value: Simulation) {
-    let next = value;
-    try {
-      saveSimulation(store, next);
-      setError("");
-    } catch {
-      next = next.status === "running" ? { ...next, status: "paused" } : next;
-      setError(
-        "Simulation paused: unable to save browser data. Free storage or enable localStorage, then try again. This view still holds the current result.",
-      );
-    }
-    runRef.current = next;
-    setRun(next);
-  }
+  const [hours, setHours] = useState(
+    String(run?.hours ?? project.mitigation_hours ?? 220),
+  );
+  const [speed, setSpeed] = useState<Speed>(run?.speed ?? 1);
+  const [inputError, setInputError] = useState("");
   useEffect(() => {
-    const props = initial.current;
-    try {
-      const saved = readSimulation(store, props.project.id);
-      if (props.autoStart) {
-        commit(
-          createSimulation(
-            props.project,
-            props.project.mitigation_budget ?? 600000,
-            props.project.mitigation_hours ?? 220,
-            crypto.randomUUID(),
-          ),
-        );
-      } else if (saved) {
-        runRef.current = saved;
-        setRun(saved);
-        setBudget(String(saved.budget));
-        setHours(String(saved.hours));
-        setSpeed(saved.speed);
-        if (saved.status === "paused")
-          setNotice(
-            "Saved run restored paused. Resume when you are ready; no simulated days elapsed while away.",
-          );
-      }
-    } catch {
-      setError(
-        "Unable to restore the saved simulation. The stored data was left unchanged. You can start a new run from the registered baseline.",
-      );
+    if (run) {
+      setBudget(String(run.budget));
+      setHours(String(run.hours));
+      setSpeed(run.speed);
     }
-    setLoaded(true);
-    if (props.autoStart) props.onAutoStartConsumed();
-    const visibility = () => {
-      if (document.hidden && runRef.current?.status === "running") {
-        commit(transitionSimulation(runRef.current, "pause"));
-        setNotice(
-          "Paused because this browser tab is hidden. Resume to continue.",
-        );
-      }
-    };
-    const storage = (event: StorageEvent) => {
-      if (
-        event.key !== storagePrefix + SIMULATION_PREFIX + props.project.id &&
-        event.key !== null
-      )
-        return;
-      try {
-        const latest = readSimulation(store, props.project.id);
-        runRef.current = latest;
-        setRun(latest);
-        if (latest) {
-          setBudget(String(latest.budget));
-          setHours(String(latest.hours));
-          setSpeed(latest.speed);
-        }
-        setNotice(
-          latest?.status === "paused"
-            ? "Another browser tab changed this run. This view is paused; Resume to take control."
-            : "Another browser tab changed the saved run. Results synchronized.",
-        );
-      } catch {
-        if (runRef.current) {
-          const paused = transitionSimulation(runRef.current, "pause");
-          runRef.current = paused;
-          setRun(paused);
-        }
-        setError(
-          "Another tab changed the saved simulation to invalid data. This view was paused.",
-        );
-      }
-    };
-    document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("storage", storage);
-    return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("storage", storage);
-      const current = runRef.current;
-      if (current?.status === "running") {
-        const paused = transitionSimulation(current, "pause");
-        runRef.current = paused;
-        try {
-          saveSimulation(store, paused);
-        } catch {
-          /* Retain last successful snapshot. */
-        }
-      }
-    };
-  }, []);
-  useEffect(() => {
-    if (run?.status !== "running") return;
-    const timer = window.setInterval(() => {
-      const latest = runRef.current;
-      if (latest?.status === "running" && !document.hidden)
-        commit(advanceSimulation(latest));
-    }, SIMULATION_INTERVAL_MS / run.speed);
-    return () => window.clearInterval(timer);
-  }, [run?.status, run?.speed]);
-
+  }, [run?.runId, run?.budget, run?.hours, run?.speed]);
   function start() {
     const b = Number(budget),
       h = Number(hours);
@@ -170,39 +61,24 @@ export function ProjectSimulation({
       h < 0 ||
       h > 100000
     ) {
-      setError(
-        "Enter a mitigation budget from $0 to $100,000,000 and available staff-hours from 0 to 100,000.",
-      );
+      setInputError("Enter a valid mitigation budget and staff-hour limit.");
       return;
     }
     try {
-      const next = createSimulation(project, b, h, crypto.randomUUID());
-      next.speed = speed;
-      commit(next);
-      setNotice(
-        "Initial assessment ready. Synthetic project updates will now recalculate risks and recommendations automatically.",
-      );
+      runtime.start(project, b, h, speed);
+      setInputError("");
     } catch {
-      setError(
+      setInputError(
         "Unable to start this simulation. Check the project and resource limits.",
       );
     }
   }
   function action(value: "pause" | "resume" | "stop") {
-    const latest = runRef.current;
-    if (!latest) return;
-    commit(transitionSimulation(latest, value));
-    setNotice(
-      value === "stop"
-        ? "Run stopped. Results and the event timeline are retained in this browser. A new run starts from the registered baseline."
-        : value === "pause"
-          ? "Run paused. Inputs, scores, and recommendations are frozen for inspection."
-          : "Simulation resumed from the saved day.",
-    );
+    runtime.action(project.id, value);
   }
   function changeSpeed(value: Speed) {
     setSpeed(value);
-    if (runRef.current) commit({ ...runRef.current, speed: value });
+    if (run) runtime.speed(project.id, value);
   }
   const assessment = run ? simulationAssessment(run) : null;
   const recommendation = assessment?.recommendation;
@@ -351,14 +227,20 @@ export function ProjectSimulation({
             {MAX_SIMULATION_DAYS}
           </span>
         </div>
+        {run?.status === "running" && !owned && (
+          <p className="sim-notice">
+            Running in another browser tab. This view follows the saved updates
+            without starting a second clock.
+          </p>
+        )}
         {notice && (
           <p className="sim-notice" role="status">
             {notice}
           </p>
         )}
-        {error && (
+        {(error || inputError) && (
           <p className="sim-error" role="alert">
-            {error}
+            {inputError || error}
           </p>
         )}
         {run?.status === "completed" && (

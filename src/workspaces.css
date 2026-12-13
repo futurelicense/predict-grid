@@ -127,3 +127,114 @@
     flex: 1;
   }
 }
+.workspace-sync {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 16px 20px;
+  background: #e6f3ee;
+  border: 1px solid #bad9ce;
+  border-radius: 10px;
+  margin: 0 0 20px;
+  color: #24564b;
+}
+.workspace-sync > div:first-child {
+  display: grid;
+  gap: 5px;
+  flex: 1 1 340px;
+}
+.workspace-sync strong {
+  font-size: 16px;
+}
+.workspace-sync span {
+  font-size: 14px;
+}
+.workspace-sync .btn {
+  font-size: 14px;
+  min-height: 44px;
+}
+.project-sync-label {
+  font-size: 13px;
+  color: #247361;
+  margin-top: 7px;
+}
+.shared-context {
+  font-size: 14px;
+  line-height: 1.7;
+  color: #526b7a;
+  margin: 14px 0;
+}
+.workspace-activity {
+  margin-top: 20px;
+}
+.workspace-activity ol {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 0;
+}
+.workspace-activity li {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 18px;
+  padding: 14px 0;
+  border-bottom: 1px solid #e2e9ee;
+}
+.workspace-activity li:last-child {
+  border: 0;
+}
+.workspace-activity li > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.workspace-activity strong {
+  font-size: 16px;
+}
+.workspace-activity span {
+  font-size: 14px;
+}
+.workspace-activity small {
+  font-size: 13px;
+  color: #526b7a;
+}
+.workspace-activity li > span {
+  white-space: nowrap;
+}
+.shared-input-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+  margin: 18px 0 28px;
+}
+.shared-input-table th,
+.shared-input-table td {
+  padding: 10px 6px;
+  border-bottom: 1px solid #e2e9ee;
+  vertical-align: top;
+}
+.shared-input-table th {
+  font-weight: 600;
+}
+@media (max-width: 650px) {
+  .workspace-sync {
+    padding: 14px 16px;
+  }
+  .workspace-sync > div:first-child {
+    flex-basis: 100%;
+  }
+  .workspace-activity li {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .shared-input-table th,
+  .shared-input-table td {
+    padding: 9px 3px;
+  }
+  .workspace-sync .right {
+    gap: 8px;
+  }
+}

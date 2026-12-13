@@ -1,12 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useMemo,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useRef, useMemo, useState, type FormEvent } from "react";
 import {
   CONTROLS,
   forecast,
@@ -16,6 +9,9 @@ import {
   type Feed,
   type Project,
 } from "../lib/core";
+import { useWorkspaceRuntime } from "../hooks/useWorkspaceRuntime";
+import { projectView } from "../lib/project-view";
+import { eligibleSimulationActions } from "../lib/simulation";
 import { NewWorkspaceDialog } from "../components/NewWorkspaceDialog";
 import {
   LEGACY_WORKSPACE,
@@ -171,7 +167,6 @@ const money = (n: number) =>
     currency: "USD",
     maximumFractionDigits: 0,
   });
-type Result = ReturnType<typeof scenario>;
 function Dashboard({
   session,
   onSignOut,
@@ -194,10 +189,9 @@ function Dashboard({
     [tab, setTab] = useState(workspace.includeSeeds ? "overview" : "projects"),
     [ready, setReady] = useState(false),
     [error, setError] = useState("");
-  const [feedState, setFeedState] = useState<{
-      project: string;
-      entries: Record<string, Feed>;
-    } | null>(null),
+  const [feedStates, setFeedStates] = useState<
+      Record<string, Record<string, Feed>>
+    >({}),
     [feedBusy, setFeedBusy] = useState(false),
     [aiBusy, setAiBusy] = useState(false),
     [config, setConfig] = useState<{
@@ -208,13 +202,15 @@ function Dashboard({
   const [selected, setSelected] = useState<string[]>([]),
     [budget, setBudget] = useState("600000"),
     [hours, setHours] = useState("220"),
-    [result, setResult] = useState<Result | null>(null),
+    [scenarioMode, setScenarioMode] = useState<"auto" | "manual">("auto"),
     [answer, setAnswer] = useState(""),
+    [answerSnapshot, setAnswerSnapshot] = useState<{
+      day: number;
+      runId: string;
+    } | null>(null),
     [question, setQuestion] = useState(
       "Explain the highest execution risks and propose mitigation options for qualified review.",
     );
-  const [autoSimulation, setAutoSimulation] = useState<string | null>(null);
-  const consumeAutoSimulation = useCallback(() => setAutoSimulation(null), []);
   const generation = useRef(0),
     feedSequence = useRef(0),
     aiSequence = useRef(0);
@@ -233,10 +229,82 @@ function Dashboard({
       ),
     [workspace.id],
   );
-  const p = projects.find((p) => p.id === current) ?? projects[0],
-    feeds =
-      feedState && p && feedState.project === p.id ? feedState.entries : null,
-    f = p ? forecast(p, feeds?.noaa) : null;
+  const { runtime, snapshot } = useWorkspaceRuntime(
+    store,
+    workspacePrefix(workspace),
+  );
+  const views = projects.map((project) =>
+    projectView(
+      project,
+      snapshot.runs[project.id],
+      feedStates[project.id]?.noaa,
+    ),
+  );
+  const view = views.find((v) => v.project.id === current) ?? views[0];
+  const p = view?.project,
+    baseline = view?.baseline,
+    run = view?.run;
+  const feeds = p ? (feedStates[p.id] ?? null) : null;
+  const f = view?.forecast ?? null;
+  const activeRuns = Object.values(snapshot.runs).filter(
+    (r) => r.status === "running",
+  ).length;
+  const activity = Object.values(snapshot.runs)
+    .flatMap((r) =>
+      r.events.map((event) => ({
+        ...event,
+        projectName: r.baseline.name,
+        projectId: r.baseline.id,
+        runId: r.runId,
+      })),
+    )
+    .sort((a, b) => b.at.localeCompare(a.at) || b.day - a.day)
+    .slice(0, 8);
+  useEffect(() => {
+    if (ready) runtime.load(projects);
+  }, [ready, projects, runtime]);
+  useEffect(() => {
+    setBudget(String(run?.budget ?? baseline?.mitigation_budget ?? 600000));
+    setHours(String(run?.hours ?? baseline?.mitigation_hours ?? 220));
+    setSelected([]);
+    setScenarioMode("auto");
+  }, [p?.id, run?.runId, run?.budget, run?.hours]);
+  const scenarioState = (() => {
+    if (!p) return { result: null, error: "" };
+    try {
+      if (!budget.trim() || !hours.trim())
+        throw Error("Enter budget and staff-hour limits.");
+      return {
+        result:
+          scenarioMode === "manual"
+            ? scenario(
+                p,
+                Number(budget),
+                Number(hours),
+                selected,
+                view?.weather,
+              )
+            : optimize(
+                p,
+                Number(budget),
+                Number(hours),
+                view?.weather,
+                run ? eligibleSimulationActions(p) : undefined,
+              ),
+        error: "",
+      };
+    } catch (e) {
+      return {
+        result: null,
+        error: e instanceof Error ? e.message : "Unable to calculate scenario.",
+      };
+    }
+  })();
+  const result = scenarioState.result;
+  const displayedSelected =
+    scenarioMode === "auto"
+      ? (result?.selected.map((c) => c.id) ?? [])
+      : selected;
   useEffect(() => {
     try {
       setProjects(readProjects(store, workspace.includeSeeds));
@@ -274,10 +342,9 @@ function Dashboard({
     feedSequence.current++;
     aiSequence.current++;
     setCurrent(id);
-    setAutoSimulation(null);
-    setFeedState(null);
-    setResult(null);
+    setScenarioMode("auto");
     setAnswer("");
+    setAnswerSnapshot(null);
     setSelected([]);
     setFeedBusy(false);
     setAiBusy(false);
@@ -294,8 +361,8 @@ function Dashboard({
       const entries = await getFeeds({ data: { lat: p.lat, lon: p.lon } });
       if (epoch !== generation.current || request !== feedSequence.current)
         return;
-      setFeedState({ project: id, entries });
-      setResult(null);
+      setFeedStates((previous) => ({ ...previous, [id]: entries }));
+      setScenarioMode("auto");
       setAnswer("");
       aiSequence.current++;
       setAiBusy(false);
@@ -308,19 +375,9 @@ function Dashboard({
     }
   }
   function calculate(auto: boolean) {
-    if (!p) return;
-    try {
-      setError("");
-      const s = auto
-        ? optimize(p, Number(budget), Number(hours), feeds?.noaa)
-        : scenario(p, Number(budget), Number(hours), selected, feeds?.noaa);
-      setResult(s);
-      if (auto) setSelected(s.selected.map((c) => c.id));
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Unable to calculate scenario.",
-      );
-    }
+    if (!auto) setSelected(displayedSelected);
+    setScenarioMode(auto ? "auto" : "manual");
+    setError(scenarioState.error);
   }
   async function ask() {
     if (!p) return;
@@ -328,13 +385,20 @@ function Dashboard({
       request = ++aiSequence.current;
     setAiBusy(true);
     setAnswer("");
+    setAnswerSnapshot(run ? { day: run.day, runId: run.runId } : null);
     setError("");
     try {
-      const r = await getExplanation({ data: { project: p, question } });
+      const r = await getExplanation({
+        data: {
+          project: p,
+          question,
+          ...(run ? { syntheticAlerts: run.alertCount } : {}),
+        },
+      });
       if (epoch !== generation.current || request !== aiSequence.current)
         return;
       setAnswer(
-        `${r.status.toUpperCase()}\nAssessment used: ${(r.forecast.delay_risk_score * 100).toFixed(1)} / 100 (weather rechecked for this explanation)\n\n${r.message}`,
+        `${r.status.toUpperCase()}\nAssessment used: ${(r.forecast.delay_risk_score * 100).toFixed(1)} / 100 ${run ? `(synthetic snapshot: Day ${run.day})` : "(public weather rechecked for this explanation)"}\n\n${r.message}`,
       );
     } catch {
       if (epoch === generation.current && request === aiSequence.current)
@@ -374,7 +438,11 @@ function Dashboard({
       saveProject(store, item);
       setProjects(readProjects(store, workspace.includeSeeds));
       select(item.id);
-      setAutoSimulation(item.id);
+      runtime.start(
+        item,
+        item.mitigation_budget ?? 600000,
+        item.mitigation_hours ?? 220,
+      );
       setTab("simulation");
       form.reset();
     } catch (e) {
@@ -385,35 +453,50 @@ function Dashboard({
       );
     }
   }
-  const row = (x: Project) => (
-    <button
-      key={x.id}
-      className={`project-row ${x.id === current ? "selected" : ""}`}
-      onClick={() => select(x.id)}
-    >
-      <div>
-        <div className="project-title">
-          {x.name} {x.demo && <span className="tag muted">DEMO</span>}
-        </div>
-        <div className="project-sub">
-          {x.region} · {x.type} · {money(x.budget_m * 1000000)}
-        </div>
-        <div className="bar" style={{ width: 170 }}>
-          <span style={{ width: `${x.progress}%` }} />
-        </div>
-        <small className="muted">{x.progress}% progress</small>
-      </div>
-      <span
-        className={`tag ${forecast(x, x.id === p?.id ? feeds?.noaa : undefined).delay_risk_score > 0.5 ? "" : "good"}`}
+  const row = (registered: Project) => {
+    const item = views.find((v) => v.project.id === registered.id)!;
+    const x = item.project;
+    const live = item.run;
+    return (
+      <button
+        key={x.id}
+        className={`project-row ${x.id === p?.id ? "selected" : ""}`}
+        data-project-id={x.id}
+        onClick={() => select(x.id)}
       >
-        {(
-          forecast(x, x.id === p?.id ? feeds?.noaa : undefined)
-            .delay_risk_score * 100
-        ).toFixed(1)}{" "}
-        / 100
-      </span>
-    </button>
-  );
+        <div>
+          <div className="project-title">
+            {x.name}{" "}
+            {registered.demo && <span className="tag muted">DEMO</span>}
+          </div>
+          <div className="project-sub">
+            {x.region} · {x.type} · {money(x.budget_m * 1000000)}
+          </div>
+          <div className="bar" style={{ width: 170 }}>
+            <span style={{ width: `${x.progress}%` }} />
+          </div>
+          <small className="muted">
+            <span data-field="progress">{x.progress}</span>% progress ·{" "}
+            {x.status}
+          </small>
+          {live && (
+            <div className="project-sync-label" data-field="playback">
+              Synthetic · {live.status} · Day{" "}
+              <span data-field="day">{live.day}</span>
+            </div>
+          )}
+        </div>
+        <span
+          className={`tag ${item.forecast.delay_risk_score > 0.5 ? "" : "good"}`}
+        >
+          <span data-field="risk">
+            {(item.forecast.delay_risk_score * 100).toFixed(1)}
+          </span>{" "}
+          / 100
+        </span>
+      </button>
+    );
+  };
   const feedView = feeds ? (
     Object.entries(feeds).map(([key, entry]) => (
       <div className="feed" key={key}>
@@ -445,16 +528,22 @@ function Dashboard({
       <>
         <p className="muted">{p.name}</p>
         <div className="metric">
-          {(f.delay_risk_score * 100).toFixed(1)} / 100
+          <span data-testid="shared-risk">
+            {(f.delay_risk_score * 100).toFixed(1)}
+          </span>{" "}
+          / 100
         </div>
         <div className="bar">
           <span style={{ width: `${f.delay_risk_score * 100}%` }} />
         </div>
         <p className="small muted">
           Uncalibrated risk score, not a probability.{" "}
+          {run ? `Synthetic snapshot · Day ${run.day} · ${run.status}. ` : ""}
           {f.external_data_used
             ? `${f.active_weather_alerts} weather alerts included (capped at 3).`
-            : "Project baseline; weather has not been loaded or is unavailable."}
+            : run
+              ? `${run.alertCount} synthetic weather alerts included. Registered baseline remains available for comparison.`
+              : "Project baseline; weather has not been loaded or is unavailable."}
         </p>
         <div className="lineitem">
           <span>Schedule variance</span>
@@ -462,11 +551,11 @@ function Dashboard({
         </div>
         <div className="lineitem">
           <span>Procurement delay</span>
-          <b>{p.procurement_delay_days} days</b>
+          <b data-testid="shared-equipment">{p.procurement_delay_days} days</b>
         </div>
         <div className="lineitem">
           <span>Crew availability</span>
-          <b>{p.crew_availability_pct}%</b>
+          <b data-testid="shared-crew">{p.crew_availability_pct}%</b>
         </div>
         <div className="lineitem">
           <span>Cost variance</span>
@@ -515,13 +604,15 @@ function Dashboard({
               Sign out
             </button>
             <span className="chip">
-              {tab === "simulation"
-                ? "Synthetic simulation"
-                : feedBusy
-                  ? "Querying providers…"
-                  : feeds
-                    ? `${Object.values(feeds).filter((x) => x.status === "live").length} / 4 feeds live`
-                    : "Ready to check APIs"}
+              {activeRuns > 0
+                ? `${activeRuns} simulation${activeRuns === 1 ? "" : "s"} running`
+                : tab === "simulation"
+                  ? "Synthetic simulation"
+                  : feedBusy
+                    ? "Querying providers…"
+                    : feeds
+                      ? `${Object.values(feeds).filter((x) => x.status === "live").length} / 4 feeds live`
+                      : "Ready to check APIs"}
             </span>
           </div>
         </header>
@@ -596,23 +687,80 @@ function Dashboard({
               {error}
             </div>
           )}
+          {p && Object.keys(snapshot.runs).length > 0 && (
+            <section
+              className="workspace-sync"
+              aria-label="Synchronized project state"
+            >
+              <div>
+                <strong>
+                  {run ? "Synthetic project state" : "Registered project state"}
+                </strong>
+                <span>
+                  {run
+                    ? `Day ${run.day} · ${run.status}${run.status === "running" && !snapshot.owned.includes(p.id) ? " in another browser tab" : ""}`
+                    : "No simulation for this project"}{" "}
+                  · {activeRuns} running in this workspace
+                </span>
+                <span>
+                  Command Center, Portfolio, Risk and Optimizer share these
+                  inputs. Public observations remain separate.
+                </span>
+              </div>
+              {run && (
+                <div className="right">
+                  <button
+                    className="btn secondary"
+                    disabled={run.status !== "running"}
+                    onClick={() => runtime.action(p.id, "pause")}
+                  >
+                    Pause project
+                  </button>
+                  <button
+                    className="btn secondary"
+                    disabled={run.status !== "paused"}
+                    onClick={() => runtime.action(p.id, "resume")}
+                  >
+                    Resume project
+                  </button>
+                  <button
+                    className="btn secondary"
+                    disabled={
+                      run.status !== "running" && run.status !== "paused"
+                    }
+                    onClick={() => runtime.action(p.id, "stop")}
+                  >
+                    Stop project
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+          {p && snapshot.errors[p.id] && tab !== "simulation" && (
+            <p className="banner warning" role="alert">
+              {snapshot.errors[p.id]}
+            </p>
+          )}
           {tab === "overview" && p && (
             <>
               <div className="cards">
                 {[
-                  ["Active projects", projects.length],
+                  ["Registered projects", projects.length],
                   [
-                    "Capital exposure",
+                    "Registered capital budget",
                     money(
                       projects.reduce((s, x) => s + x.budget_m * 1000000, 0),
                     ),
                   ],
                   [
-                    "Baseline projects at risk",
-                    projects.filter((x) => forecast(x).delay_risk_score > 0.5)
+                    "Current projects at risk",
+                    views.filter((v) => v.forecast.delay_risk_score > 0.5)
                       .length,
                   ],
-                  ["Data sources", 4],
+                  [
+                    "Average progress",
+                    `${(views.reduce((sum, v) => sum + v.project.progress, 0) / Math.max(1, views.length)).toFixed(1)}%`,
+                  ],
                 ].map(([label, value]) => (
                   <div className="card" key={label}>
                     <div className="micro">{label}</div>
@@ -663,16 +811,41 @@ function Dashboard({
                   {feedView}
                 </section>
               </div>
+              <section className="panel workspace-activity">
+                <h2>Workspace activity</h2>
+                {activity.length ? (
+                  <ol>
+                    {activity.map((event) => (
+                      <li key={`${event.runId}-${event.day}`}>
+                        <div>
+                          <strong>{event.projectName}</strong>
+                          <span>
+                            Synthetic day {event.day} · {event.title}
+                          </span>
+                          <small>{event.detail}</small>
+                        </div>
+                        <span>{(event.risk * 100).toFixed(1)} / 100</span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="shared-context">
+                    Start a simulation to see project changes here.
+                  </p>
+                )}
+              </section>
             </>
           )}
-          {tab === "simulation" && p && (
+          {tab === "simulation" && baseline && (
             <ProjectSimulation
-              key={p.id}
-              project={p}
-              store={store}
-              storagePrefix={workspacePrefix(workspace)}
-              autoStart={autoSimulation === p.id}
-              onAutoStartConsumed={consumeAutoSimulation}
+              key={baseline.id}
+              project={baseline}
+              run={run ?? null}
+              runtime={runtime}
+              loaded={snapshot.ready}
+              error={snapshot.errors[baseline.id] ?? ""}
+              notice={snapshot.notices[baseline.id] ?? ""}
+              owned={snapshot.owned.includes(baseline.id)}
             />
           )}
           {tab === "projects" && (
@@ -833,6 +1006,67 @@ function Dashboard({
                 </div>
               </section>
               <section className="panel">
+                <h2>Current drivers and baseline</h2>
+                <p className="shared-context">
+                  {view?.source}
+                  {run ? ` · Day ${run.day}` : ""}. Lower bounds and scoring
+                  assumptions are applied consistently across views.
+                </p>
+                <table className="shared-input-table">
+                  <thead>
+                    <tr>
+                      <th>Signal</th>
+                      <th>Registered</th>
+                      <th>Current</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(
+                      [
+                        [
+                          "Schedule variance",
+                          baseline!.schedule_variance_days,
+                          p.schedule_variance_days,
+                          "days",
+                        ],
+                        [
+                          "Equipment delay",
+                          baseline!.procurement_delay_days,
+                          p.procurement_delay_days,
+                          "days",
+                        ],
+                        [
+                          "Crew availability",
+                          baseline!.crew_availability_pct,
+                          p.crew_availability_pct,
+                          "%",
+                        ],
+                        [
+                          "Cost variance",
+                          baseline!.cost_variance_pct,
+                          p.cost_variance_pct,
+                          "%",
+                        ],
+                        [
+                          "Weather alerts",
+                          0,
+                          run?.alertCount ?? feeds?.noaa.count ?? 0,
+                          "alerts",
+                        ],
+                      ] as const
+                    ).map(([label, original, value, unit]) => (
+                      <tr key={label}>
+                        <th>{label}</th>
+                        <td>
+                          {original} {unit}
+                        </td>
+                        <td>
+                          {value} {unit}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
                 <h2>Scoring assumptions</h2>
                 <p>
                   Schedule variance is clamped at zero before procurement and
@@ -854,6 +1088,15 @@ function Dashboard({
             <div className="rowgrid">
               <section className="panel">
                 <h2>Mitigation & resource optimization</h2>
+                {run &&
+                  (Number(budget) !== run.budget ||
+                    Number(hours) !== run.hours) && (
+                    <p className="shared-context">
+                      Custom scenario limits. These resource edits compare
+                      alternatives without changing the simulation’s configured
+                      limits.
+                    </p>
+                  )}
                 <p className="muted small">
                   Five illustrative actions; exhaustive search of 32
                   combinations.
@@ -862,14 +1105,14 @@ function Dashboard({
                   <label className="control" key={c.id}>
                     <input
                       type="checkbox"
-                      checked={selected.includes(c.id)}
+                      checked={displayedSelected.includes(c.id)}
                       onChange={(e) => {
                         setSelected(
                           e.target.checked
-                            ? [...selected, c.id]
-                            : selected.filter((id) => id !== c.id),
+                            ? [...displayedSelected, c.id]
+                            : displayedSelected.filter((id) => id !== c.id),
                         );
-                        setResult(null);
+                        setScenarioMode("manual");
                       }}
                     />
                     <span>
@@ -901,7 +1144,6 @@ function Dashboard({
                       value={budget}
                       onChange={(e) => {
                         setBudget(e.target.value);
-                        setResult(null);
                       }}
                     />
                   </div>
@@ -915,7 +1157,6 @@ function Dashboard({
                       value={hours}
                       onChange={(e) => {
                         setHours(e.target.value);
-                        setResult(null);
                       }}
                     />
                   </div>
@@ -934,19 +1175,33 @@ function Dashboard({
               </section>
               <section className="panel">
                 <h2>Scenario comparison</h2>
+                <p className="shared-context">
+                  {scenarioMode === "auto"
+                    ? "Automatic feasible recommendation"
+                    : "Manual selection"}{" "}
+                  ·{" "}
+                  {run
+                    ? `Synthetic day ${run.day}; recalculated from the synchronized project state.`
+                    : "Registered project inputs."}
+                </p>
+                {scenarioState.error && (
+                  <p role="alert" className="error">
+                    {scenarioState.error}
+                  </p>
+                )}
                 {result ? (
                   <>
                     <p className="muted small">{p.name}</p>
                     <div className="sidebys">
                       <div className="card">
                         <div className="micro">Before</div>
-                        <div className="value">
+                        <div className="value" data-testid="optimizer-before">
                           {(result.risk_score_before * 100).toFixed(1)}
                         </div>
                       </div>
                       <div className="card">
                         <div className="micro">After (illustrative)</div>
-                        <div className="value">
+                        <div className="value" data-testid="optimizer-after">
                           {(result.risk_score_after * 100).toFixed(1)}
                         </div>
                       </div>
@@ -1052,6 +1307,16 @@ function Dashboard({
                     ? "Requesting explanation…"
                     : "✧ Generate explanation"}
                 </button>
+                {answerSnapshot && (
+                  <p className="shared-context">
+                    Explanation snapshot: synthetic day {answerSnapshot.day}.
+                    {run &&
+                    (answerSnapshot.day !== run.day ||
+                      answerSnapshot.runId !== run.runId)
+                      ? ` The project is now on day ${run.day}; request a new explanation for its latest conditions.`
+                      : ""}
+                  </p>
+                )}
                 <div
                   className="output"
                   aria-live="polite"
@@ -1063,8 +1328,10 @@ function Dashboard({
               <section className="panel">
                 <h2>AI boundaries</h2>
                 <p>
-                  The server rechecks weather and calculates the assessment
-                  supplied to Groq. The response shows the exact score used.
+                  The server calculates the supplied assessment. For simulation
+                  requests it uses the labeled synthetic snapshot; for baseline
+                  requests it rechecks public weather. Each response shows its
+                  score and snapshot context.
                 </p>
                 <p>
                   Generating an explanation sends the selected project and your

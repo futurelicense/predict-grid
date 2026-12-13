@@ -190,6 +190,9 @@ export async function explainProject(
             content: JSON.stringify({
               project,
               risk_assessment: assessment,
+              assessment_context: assessment.synthetic_data_used
+                ? "Synthetic simulation snapshot; not live project observations."
+                : "Registered project inputs with available public weather context.",
               question,
             }),
           },

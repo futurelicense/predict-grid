@@ -36,15 +36,17 @@ export type SimulationStatus = Simulation["status"];
 export type Speed = Simulation["speed"];
 const clamp = (n: number, min: number, max: number) =>
   Number(Math.max(min, Math.min(max, n)).toFixed(2));
-export function simulationAssessment(run: Simulation) {
-  const weather = { status: "synthetic", count: run.alertCount };
-  const p = run.current;
-  const eligibleActions = [
+export function eligibleSimulationActions(p: Project) {
+  return [
     ...(p.procurement_delay_days > 0 ? ["procure", "logistics"] : []),
     ...(p.crew_availability_pct < 100 ? ["crew"] : []),
     ...(p.schedule_variance_days > 0 && p.progress < 100 ? ["resequence"] : []),
     ...(p.outage_constraint ? ["outage"] : []),
   ];
+}
+export function simulationAssessment(run: Simulation) {
+  const weather = { status: "synthetic", count: run.alertCount };
+  const eligibleActions = eligibleSimulationActions(run.current);
   return {
     forecast: forecast(run.current, weather),
     recommendation: optimize(
@@ -211,6 +213,7 @@ export function saveSimulation(store: SimulationStore, run: Simulation) {
 export function readSimulation(
   store: SimulationStore,
   projectId: string,
+  pauseRunning = true,
 ): Simulation | null {
   const raw = store.getItem(SIMULATION_PREFIX + projectId);
   if (raw === null) return null;
@@ -222,5 +225,7 @@ export function readSimulation(
     run.events.some((e, i) => e.day !== i)
   )
     throw Error("Saved simulation does not match this project.");
-  return run.status === "running" ? { ...run, status: "paused" } : run;
+  return pauseRunning && run.status === "running"
+    ? { ...run, status: "paused" }
+    : run;
 }

@@ -56,17 +56,29 @@ Register a project with a separate **mitigation budget** and **available staff-h
 - **Automatic recommendations:** all 32 control combinations are evaluated after each event, subject to the run's resource limits and the applicability of each action. For example, an outage-window recommendation is eligible only while a simulated outage constraint is active. Recommendations are never executed against real projects, and owner approvals remain mandatory.
 - **Inspection:** compare registered versus simulated inputs, risk before/after proposed mitigations, a risk history chart, and a timestamped synthetic event timeline.
 
-Simulation snapshots use a separate `predict-grid:v1:simulation:<project-id>` localStorage key. Registration records are never modified by playback. Leaving the simulation view, changing projects, signing out, or hiding the browser tab pauses the run. Reload restores its latest snapshot paused rather than advancing time in the background. Tabs receiving changes to the same simulation adopt the saved snapshot paused; Resume takes control. Browser-storage failures pause playback and show an error. Clearing site data removes saved runs.
+Simulation snapshots use a separate `predict-grid:v1:simulation:<project-id>` localStorage key. Registration records are never modified by playback. Playback belongs to the workspace, so navigating between dashboard screens or selecting another project does not pause it. Each project has its own clock, speed, and playback state. Switching workspace, signing out, or hiding the browser tab pauses this tab’s owned runs. Reload restores all saved project snapshots paused instead of advancing time in the background. Other tabs observe running snapshots without creating duplicate playback clocks; Pause and then Resume can transfer control. Browser-storage failures pause playback and show an error. Clearing site data removes saved runs.
 
 Actual NOAA, USGS, FRED, and EIA observations remain separate under Live Intelligence. Synthetic weather contributes to simulation scores without setting `external_data_used`; it is explicitly marked `synthetic_data_used`. Simulation playback does not call Groq or external data APIs.
+
+## Synchronized dashboard
+
+One workspace-level simulation controller feeds all screens. Each registered project is projected from its current saved simulation when one exists, or from its registered baseline otherwise. Paused, stopped, and completed runs retain their current simulated conditions everywhere; original registration records remain unchanged.
+
+- **Command Center:** current risk counts, average progress, selected risk inputs, and recent synthetic events across all workspace projects. Registered capital budget stays labeled as a baseline total.
+- **Project Portfolio:** current progress, derived risk status, score, simulation day, and playback state for each project.
+- **Predictive Risk:** the same current score, drivers, and pressure metrics, with a registered-versus-current comparison.
+- **Resource Optimizer:** automatically recalculates eligible recommendations from the synchronized inputs and run resource limits. Manual selections also recalculate as conditions change. Custom scenario limits are explicitly labeled and do not modify run configuration.
+- **AI Advisor:** explanations are requested manually for an explicitly labeled snapshot. Synthetic inputs are never passed off as public observations; explanations from earlier simulated days are labeled as older snapshots instead of being silently presented as current. Playback itself never triggers paid model requests.
+
+Pause, Resume, and Stop are available on every project screen. Pausing one project does not pause another. Actual NOAA/USGS/FRED/EIA observations are cached per project in the current workspace view and remain separate from synthetic conditions; live NOAA counts are never added on top of synthetic alerts in simulation scoring.
 
 ## Review fixes
 
 - Generic provider errors omit credentials, URLs, and raw exception text.
 - One TypeScript engine calculates all forecast and scenario metrics, including schedule pressure for projects ahead of schedule.
 - Refreshed NOAA alerts feed dashboard, forecast, and optimization scores consistently. USGS, FRED, and EIA remain contextual.
-- AI rechecks NOAA server-side, calculates its own assessment, and displays the exact score used in the explanation.
-- Switching projects clears feed, scenario, and AI results. Request generation checks discard responses for previous selections and superseded refresh requests.
+- AI calculates the assessment server-side: it uses explicitly synthetic inputs for simulation snapshots and rechecks NOAA for baseline requests. Responses display the exact score and snapshot context; older simulation explanations are marked with their day.
+- Switching projects resets local scenario and AI selections. Per-project public observations and simulation state remain associated with their projects. Request generation checks discard responses for previous selections and superseded refresh requests.
 - Separate localStorage records and UUIDs replace unsafe JSON read/modify/write persistence.
 
 ## Verification

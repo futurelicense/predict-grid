@@ -20,10 +20,24 @@ export const getFeeds = createServerFn({ method: "POST" })
   .handler(({ data }): Promise<Record<string, Feed>> => fetchFeeds(data));
 export const getExplanation = createServerFn({ method: "POST" })
   .validator(
-    z.object({ project: projectSchema, question: z.string().min(1).max(500) }),
+    z.object({
+      project: projectSchema,
+      question: z.string().min(1).max(500),
+      syntheticAlerts: z.number().int().min(0).max(3).optional(),
+    }),
   )
   .handler(async ({ data }) => {
-    // Re-fetch weather on the server; the browser cannot supply a fabricated assessment to the model.
+    // Always recompute on the server. Simulation inputs are explicitly synthetic;
+    // only baseline requests fetch public observations.
+    if (data.syntheticAlerts !== undefined)
+      return explainProject(
+        data.project,
+        data.question,
+        forecast(data.project, {
+          status: "synthetic",
+          count: data.syntheticAlerts,
+        }),
+      );
     const feeds = await fetchFeeds(data.project);
     return explainProject(
       data.project,
