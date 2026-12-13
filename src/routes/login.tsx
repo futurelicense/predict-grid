@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { Brand, GridDiagram } from "../components/Brand";
 import { readSession, SESSION_KEY } from "../lib/session";
+import { preferredWorkspace } from "../lib/workspaces";
 import "../public.css";
 export const Route = createFileRoute("/login")({
   head: () => ({ meta: [{ title: "Workspace login | PREDICT-GRID" }] }),
@@ -31,7 +32,14 @@ function Login() {
       return;
     }
     try {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ name, email }));
+      sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({
+          name,
+          email,
+          workspaceId: preferredWorkspace(localStorage),
+        }),
+      );
       await navigate({ to: "/dashboard", replace: true });
     } catch {
       setError(
@@ -122,14 +130,14 @@ function Login() {
             <span aria-hidden="true">i</span>
             <p>
               <b>Prototype access</b>This opens a local session; no account is
-              created and no email is sent. Projects remain in this browser and
-              are shared across its local sessions. This is not secure account
-              authentication.
+              created and no email is sent. Projects remain in this browser,
+              organized by workspace. Create a new workspace to start with an
+              empty portfolio. This is not secure account authentication.
             </p>
           </div>
           <p className="pg-login-help">
-            New here? The workspace includes three clearly labeled sample
-            projects to explore.
+            New here? Explore the sample projects or create an empty workspace
+            for your own registrations.
           </p>
         </div>
         <p className="pg-login-bottom">

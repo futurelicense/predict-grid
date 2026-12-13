@@ -2,8 +2,10 @@ import { projectSchema, SEEDS, type Project } from "./core";
 export const STORAGE_PREFIX = "predict-grid:v1:project:";
 type Store = Pick<Storage, "getItem" | "setItem" | "key" | "length">;
 // One immutable key per new project prevents two tabs overwriting a shared portfolio array.
-export function readProjects(store: Store): Project[] {
-  const result = new Map(SEEDS.map((p) => [p.id, { ...p }]));
+export function readProjects(store: Store, includeSeeds = true): Project[] {
+  const result = new Map<string, Project>(
+    (includeSeeds ? SEEDS : []).map((p) => [p.id, { ...p }]),
+  );
   for (let i = 0; i < store.length; i++) {
     const key = store.key(i);
     if (!key?.startsWith(STORAGE_PREFIX)) continue;

@@ -26,8 +26,12 @@ export function ProjectSimulation({
   project,
   autoStart,
   onAutoStartConsumed,
+  store,
+  storagePrefix,
 }: {
   project: Project;
+  store: Pick<Storage, "getItem" | "setItem">;
+  storagePrefix: string;
   autoStart: boolean;
   onAutoStartConsumed: () => void;
 }) {
@@ -45,7 +49,7 @@ export function ProjectSimulation({
   function commit(value: Simulation) {
     let next = value;
     try {
-      saveSimulation(localStorage, next);
+      saveSimulation(store, next);
       setError("");
     } catch {
       next = next.status === "running" ? { ...next, status: "paused" } : next;
@@ -59,7 +63,7 @@ export function ProjectSimulation({
   useEffect(() => {
     const props = initial.current;
     try {
-      const saved = readSimulation(localStorage, props.project.id);
+      const saved = readSimulation(store, props.project.id);
       if (props.autoStart) {
         commit(
           createSimulation(
@@ -97,12 +101,12 @@ export function ProjectSimulation({
     };
     const storage = (event: StorageEvent) => {
       if (
-        event.key !== SIMULATION_PREFIX + props.project.id &&
+        event.key !== storagePrefix + SIMULATION_PREFIX + props.project.id &&
         event.key !== null
       )
         return;
       try {
-        const latest = readSimulation(localStorage, props.project.id);
+        const latest = readSimulation(store, props.project.id);
         runRef.current = latest;
         setRun(latest);
         if (latest) {
@@ -136,7 +140,7 @@ export function ProjectSimulation({
         const paused = transitionSimulation(current, "pause");
         runRef.current = paused;
         try {
-          saveSimulation(localStorage, paused);
+          saveSimulation(store, paused);
         } catch {
           /* Retain last successful snapshot. */
         }

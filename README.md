@@ -28,13 +28,21 @@ NOAA and USGS need no API keys. `.env` is ignored by Git. Keys stay on the serve
 - `/login`: name/email entry for a local prototype session. No password is collected, no account is created, and no email is sent.
 - `/dashboard`: project workspace. Without a local session, browser navigation redirects to `/login`. Sign out clears the session and leaves project records intact.
 
-The session uses sessionStorage and survives reloads in that tab. Projects continue to use localStorage and are shared across local sessions in the same browser origin. This entry flow is not secure authentication and does not protect server functions. Production accounts require a server-backed identity provider.
+The session uses sessionStorage and survives reloads in that tab. Projects continue to use localStorage within the selected workspace. Local sessions in the same browser can switch between the saved workspaces. This entry flow is not secure authentication and does not protect server functions. Production accounts require a server-backed identity provider.
 
 ## Persistence
 
-Project records live in localStorage, independently per browser origin/profile. Three synthetic seed projects are supplied in code. Each new project gets a UUID and its own versioned storage key; additions from separate tabs cannot overwrite a shared portfolio array. Other tabs reload project data on storage events. Saving reports storage failures. Invalid stored data is not silently erased.
+Project records live in localStorage, independently per browser origin/profile. Three synthetic seed projects are supplied only in the original **Demo & existing projects** workspace. New workspaces do not include seed records. Each new project gets a UUID and its own versioned storage key; additions from separate tabs cannot overwrite a shared portfolio array. Other tabs reload project data on storage events. Saving reports storage failures. Invalid stored data is not silently erased.
 
 Clearing site data removes added projects. This version does not include cloud sync, user accounts, or migration of the old Python `projects.json`. There is no shared server project file.
+
+## New workspaces
+
+Choose **New workspace** in the dashboard, enter a name, and create it. The active session opens an empty Project Portfolio ready for registration: no demo projects, prior simulation runs, feed results, scenario selections, or AI explanations carry over. Register & simulate works immediately after the first project is added. Other project views show a registration prompt until then.
+
+The **Current workspace** switcher returns to previous workspaces. Creating or switching workspace pauses a running simulation and resets transient dashboard state; it does not erase previous workspaces. Reload keeps the current session's workspace, and the last selected workspace is remembered for the next local login. Workspaces are browser-local organization, not authenticated accounts or a security boundary between users.
+
+New workspace metadata uses `predict-grid:v1:workspace:<workspace-id>`. Its project and simulation keys are wrapped in `predict-grid:v1:workspace-data:<workspace-id>:`. The original workspace continues using its existing unprefixed keys, so old records and runs require no destructive migration. Separate tabs can use different workspaces without changing one another's session selection.
 
 ## Delivery simulation
 

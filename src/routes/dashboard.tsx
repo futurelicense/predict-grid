@@ -3,12 +3,12 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useMemo,
   useState,
   type FormEvent,
 } from "react";
 import {
   CONTROLS,
-  SEEDS,
   forecast,
   scenario,
   optimize,
@@ -16,6 +16,19 @@ import {
   type Feed,
   type Project,
 } from "../lib/core";
+import { NewWorkspaceDialog } from "../components/NewWorkspaceDialog";
+import {
+  LEGACY_WORKSPACE,
+  LEGACY_WORKSPACE_ID,
+  WORKSPACE_PREFIX,
+  PREFERRED_WORKSPACE_KEY,
+  listWorkspaces,
+  createWorkspace,
+  workspaceStorage,
+  workspacePrefix,
+  type LocalWorkspace,
+} from "../lib/workspaces";
+import "../workspaces.css";
 import { ProjectSimulation } from "../components/ProjectSimulation";
 import { getConfiguration, getFeeds, getExplanation } from "../lib/providers";
 import { readProjects, saveProject, STORAGE_PREFIX } from "../lib/storage";
@@ -28,26 +41,119 @@ export const Route = createFileRoute("/dashboard")({ component: Workspace });
 function Workspace() {
   const navigate = useNavigate();
   const [session, setSession] = useState<WorkspaceSession | null>(null);
+  const [workspaces, setWorkspaces] = useState<LocalWorkspace[]>([
+    LEGACY_WORKSPACE,
+  ]);
+  const [creating, setCreating] = useState(false),
+    [error, setError] = useState("");
   useEffect(() => {
     const value = readSession();
-    if (value) setSession(value);
-    else void navigate({ to: "/login", replace: true });
+    if (!value) {
+      void navigate({ to: "/login", replace: true });
+      return;
+    }
+    setSession(value);
+    try {
+      setWorkspaces(listWorkspaces(localStorage));
+    } catch {
+      setError(
+        "Unable to read saved workspaces. Browser data was left unchanged.",
+      );
+    }
+    const sync = (event: StorageEvent) => {
+      if (event.key === null || event.key.startsWith(WORKSPACE_PREFIX)) {
+        try {
+          setWorkspaces(listWorkspaces(localStorage));
+        } catch {
+          setError(
+            "Unable to read saved workspaces. Browser data was left unchanged.",
+          );
+        }
+      }
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
   }, [navigate]);
+  function signOut() {
+    sessionStorage.removeItem(SESSION_KEY);
+    setSession(null);
+    void navigate({ to: "/login", replace: true });
+  }
   if (!session)
     return (
       <main className="pg-session-loading" aria-live="polite">
         Opening your workspace…
       </main>
     );
+  const workspace = workspaces.find(
+    (w) => w.id === (session.workspaceId ?? LEGACY_WORKSPACE_ID),
+  );
+  function switchWorkspace(id: string) {
+    if (!session) return;
+    const next = { ...session, workspaceId: id };
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+    setSession(next);
+    setError("");
+    try {
+      localStorage.setItem(PREFERRED_WORKSPACE_KEY, id);
+    } catch {
+      setError(
+        "Workspace opened, but the selection could not be remembered for your next login.",
+      );
+    }
+  }
+  function addWorkspace(name: string) {
+    const next = createWorkspace(localStorage, name, crypto.randomUUID());
+    setWorkspaces(listWorkspaces(localStorage));
+    switchWorkspace(next.id);
+  }
+  if (!workspace)
+    return (
+      <main className="pg-session-loading">
+        <div>
+          <p role="alert">
+            The selected workspace is unavailable. Your saved data was left
+            unchanged.
+          </p>
+          <button
+            className="btn secondary"
+            onClick={() => switchWorkspace(LEGACY_WORKSPACE_ID)}
+          >
+            Open existing workspace
+          </button>
+          <button className="btn secondary" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
+      </main>
+    );
   return (
-    <Dashboard
-      session={session}
-      onSignOut={() => {
-        sessionStorage.removeItem(SESSION_KEY);
-        setSession(null);
-        void navigate({ to: "/login", replace: true });
-      }}
-    />
+    <>
+      <Dashboard
+        key={workspace.id}
+        session={session}
+        workspace={workspace}
+        workspaces={workspaces}
+        workspaceError={error}
+        onSwitchWorkspace={(id) => {
+          try {
+            switchWorkspace(id);
+          } catch {
+            setError(
+              "Unable to switch workspace. Check browser storage and try again.",
+            );
+          }
+        }}
+        onNewWorkspace={() => setCreating(true)}
+        onSignOut={signOut}
+      />
+      {creating && (
+        <NewWorkspaceDialog
+          onCreate={addWorkspace}
+          onClose={() => setCreating(false)}
+        />
+      )}
+    </>
   );
 }
 const tabs = [
@@ -69,13 +175,23 @@ type Result = ReturnType<typeof scenario>;
 function Dashboard({
   session,
   onSignOut,
+  workspace,
+  workspaces,
+  workspaceError,
+  onSwitchWorkspace,
+  onNewWorkspace,
 }: {
   session: WorkspaceSession;
+  workspace: LocalWorkspace;
+  workspaces: LocalWorkspace[];
+  workspaceError: string;
+  onSwitchWorkspace: (id: string) => void;
+  onNewWorkspace: () => void;
   onSignOut: () => void;
 }) {
-  const [projects, setProjects] = useState<Project[]>(SEEDS),
-    [current, setCurrent] = useState(SEEDS[0].id),
-    [tab, setTab] = useState("overview"),
+  const [projects, setProjects] = useState<Project[]>([]),
+    [current, setCurrent] = useState(""),
+    [tab, setTab] = useState(workspace.includeSeeds ? "overview" : "projects"),
     [ready, setReady] = useState(false),
     [error, setError] = useState("");
   const [feedState, setFeedState] = useState<{
@@ -102,12 +218,28 @@ function Dashboard({
   const generation = useRef(0),
     feedSequence = useRef(0),
     aiSequence = useRef(0);
+  const store = useMemo(
+    () =>
+      workspaceStorage(
+        {
+          getItem: (k) => localStorage.getItem(k),
+          setItem: (k, v) => localStorage.setItem(k, v),
+          get length() {
+            return localStorage.length;
+          },
+          key: (i) => localStorage.key(i),
+        },
+        workspace,
+      ),
+    [workspace.id],
+  );
   const p = projects.find((p) => p.id === current) ?? projects[0],
-    feeds = feedState?.project === p.id ? feedState.entries : null,
-    f = forecast(p, feeds?.noaa);
+    feeds =
+      feedState && p && feedState.project === p.id ? feedState.entries : null,
+    f = p ? forecast(p, feeds?.noaa) : null;
   useEffect(() => {
     try {
-      setProjects(readProjects(localStorage));
+      setProjects(readProjects(store, workspace.includeSeeds));
       setReady(true);
     } catch {
       setError(
@@ -118,9 +250,12 @@ function Dashboard({
       .then(setConfig)
       .catch(() => setError("Unable to check server configuration."));
     const sync = (e: StorageEvent) => {
-      if (e.key === null || e.key.startsWith(STORAGE_PREFIX)) {
+      if (
+        e.key === null ||
+        e.key.startsWith(workspacePrefix(workspace) + STORAGE_PREFIX)
+      ) {
         try {
-          setProjects(readProjects(localStorage));
+          setProjects(readProjects(store, workspace.includeSeeds));
         } catch {
           setError(
             "Unable to read saved projects. Browser storage was left unchanged.",
@@ -149,6 +284,7 @@ function Dashboard({
     setError("");
   }
   async function refresh() {
+    if (!p) return;
     const epoch = generation.current,
       request = ++feedSequence.current,
       id = p.id;
@@ -172,6 +308,7 @@ function Dashboard({
     }
   }
   function calculate(auto: boolean) {
+    if (!p) return;
     try {
       setError("");
       const s = auto
@@ -186,6 +323,7 @@ function Dashboard({
     }
   }
   async function ask() {
+    if (!p) return;
     const epoch = generation.current,
       request = ++aiSequence.current;
     setAiBusy(true);
@@ -233,8 +371,8 @@ function Dashboard({
         status: "New",
         outage_constraint: fd.has("outage_constraint"),
       });
-      saveProject(localStorage, item);
-      setProjects(readProjects(localStorage));
+      saveProject(store, item);
+      setProjects(readProjects(store, workspace.includeSeeds));
       select(item.id);
       setAutoSimulation(item.id);
       setTab("simulation");
@@ -266,10 +404,10 @@ function Dashboard({
         <small className="muted">{x.progress}% progress</small>
       </div>
       <span
-        className={`tag ${forecast(x, x.id === p.id ? feeds?.noaa : undefined).delay_risk_score > 0.5 ? "" : "good"}`}
+        className={`tag ${forecast(x, x.id === p?.id ? feeds?.noaa : undefined).delay_risk_score > 0.5 ? "" : "good"}`}
       >
         {(
-          forecast(x, x.id === p.id ? feeds?.noaa : undefined)
+          forecast(x, x.id === p?.id ? feeds?.noaa : undefined)
             .delay_risk_score * 100
         ).toFixed(1)}{" "}
         / 100
@@ -302,39 +440,40 @@ function Dashboard({
       Refresh sources to load observations for this project.
     </p>
   );
-  const riskView = (
-    <>
-      <p className="muted">{p.name}</p>
-      <div className="metric">
-        {(f.delay_risk_score * 100).toFixed(1)} / 100
-      </div>
-      <div className="bar">
-        <span style={{ width: `${f.delay_risk_score * 100}%` }} />
-      </div>
-      <p className="small muted">
-        Uncalibrated risk score, not a probability.{" "}
-        {f.external_data_used
-          ? `${f.active_weather_alerts} weather alerts included (capped at 3).`
-          : "Project baseline; weather has not been loaded or is unavailable."}
-      </p>
-      <div className="lineitem">
-        <span>Schedule variance</span>
-        <b>{p.schedule_variance_days} days</b>
-      </div>
-      <div className="lineitem">
-        <span>Procurement delay</span>
-        <b>{p.procurement_delay_days} days</b>
-      </div>
-      <div className="lineitem">
-        <span>Crew availability</span>
-        <b>{p.crew_availability_pct}%</b>
-      </div>
-      <div className="lineitem">
-        <span>Cost variance</span>
-        <b>{p.cost_variance_pct}%</b>
-      </div>
-    </>
-  );
+  const riskView =
+    p && f ? (
+      <>
+        <p className="muted">{p.name}</p>
+        <div className="metric">
+          {(f.delay_risk_score * 100).toFixed(1)} / 100
+        </div>
+        <div className="bar">
+          <span style={{ width: `${f.delay_risk_score * 100}%` }} />
+        </div>
+        <p className="small muted">
+          Uncalibrated risk score, not a probability.{" "}
+          {f.external_data_used
+            ? `${f.active_weather_alerts} weather alerts included (capped at 3).`
+            : "Project baseline; weather has not been loaded or is unavailable."}
+        </p>
+        <div className="lineitem">
+          <span>Schedule variance</span>
+          <b>{p.schedule_variance_days} days</b>
+        </div>
+        <div className="lineitem">
+          <span>Procurement delay</span>
+          <b>{p.procurement_delay_days} days</b>
+        </div>
+        <div className="lineitem">
+          <span>Crew availability</span>
+          <b>{p.crew_availability_pct}%</b>
+        </div>
+        <div className="lineitem">
+          <span>Cost variance</span>
+          <b>{p.cost_variance_pct}%</b>
+        </div>
+      </>
+    ) : null;
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -387,6 +526,35 @@ function Dashboard({
           </div>
         </header>
         <div className="content">
+          <section className="workspace-bar" aria-label="Workspace controls">
+            <div className="field">
+              <label htmlFor="workspace-select">Current workspace</label>
+              <select
+                id="workspace-select"
+                value={workspace.id}
+                onChange={(e) => onSwitchWorkspace(e.target.value)}
+              >
+                {workspaces.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button className="btn secondary" onClick={onNewWorkspace}>
+              New workspace
+            </button>
+            <p>
+              {workspace.includeSeeds
+                ? "Demo and previously saved projects"
+                : "Separate browser-local projects and simulation history"}
+            </p>
+          </section>
+          {workspaceError && (
+            <p className="banner warning" role="alert">
+              {workspaceError}
+            </p>
+          )}
           <div className="headrow">
             <div>
               <p className="eyebrow">Infrastructure performance intelligence</p>
@@ -401,16 +569,18 @@ function Dashboard({
               <select
                 aria-label="Selected project"
                 className="switcher"
-                value={p.id}
+                value={p?.id ?? ""}
+                disabled={!p}
                 onChange={(e) => select(e.target.value)}
               >
+                {!p && <option value="">No projects registered</option>}
                 {projects.map((x) => (
                   <option key={x.id} value={x.id}>
                     {x.name}
                   </option>
                 ))}
               </select>
-              {tab !== "simulation" && (
+              {tab !== "simulation" && p && (
                 <button
                   className="btn secondary"
                   onClick={refresh}
@@ -426,7 +596,7 @@ function Dashboard({
               {error}
             </div>
           )}
-          {tab === "overview" && (
+          {tab === "overview" && p && (
             <>
               <div className="cards">
                 {[
@@ -495,10 +665,12 @@ function Dashboard({
               </div>
             </>
           )}
-          {tab === "simulation" && (
+          {tab === "simulation" && p && (
             <ProjectSimulation
               key={p.id}
               project={p}
+              store={store}
+              storagePrefix={workspacePrefix(workspace)}
               autoStart={autoSimulation === p.id}
               onAutoStartConsumed={consumeAutoSimulation}
             />
@@ -512,6 +684,16 @@ function Dashboard({
                   your added projects.
                 </p>
                 {projects.map(row)}
+                {ready && projects.length === 0 && (
+                  <div className="workspace-empty-register">
+                    <h3>No projects yet</h3>
+                    <p>
+                      This workspace has no demo projects, simulations, or saved
+                      results. Register your first project to start a fresh
+                      delivery simulation.
+                    </p>
+                  </div>
+                )}
               </section>
               <section className="panel">
                 <h2>Register new project</h2>
@@ -630,7 +812,7 @@ function Dashboard({
               </section>
             </div>
           )}
-          {tab === "forecast" && (
+          {tab === "forecast" && p && f && (
             <div className="rowgrid">
               <section className="panel">
                 <h2>Execution-risk forecast</h2>
@@ -668,7 +850,7 @@ function Dashboard({
               </section>
             </div>
           )}
-          {tab === "optimize" && (
+          {tab === "optimize" && p && (
             <div className="rowgrid">
               <section className="panel">
                 <h2>Mitigation & resource optimization</h2>
@@ -812,7 +994,7 @@ function Dashboard({
               </section>
             </div>
           )}
-          {tab === "feeds" && (
+          {tab === "feeds" && p && (
             <div className="rowgrid">
               <section className="panel">
                 <h2>Live data source monitor</h2>
@@ -835,7 +1017,7 @@ function Dashboard({
               </section>
             </div>
           )}
-          {tab === "ai" && (
+          {tab === "ai" && p && (
             <div className="rowgrid">
               <section className="panel">
                 <div className="panel-header">
@@ -895,6 +1077,18 @@ function Dashboard({
                 </div>
               </section>
             </div>
+          )}
+          {!p && tab !== "projects" && ready && (
+            <section className="panel workspace-empty">
+              <h2>Your workspace is ready</h2>
+              <p>
+                No projects or simulation history yet. Register a project to
+                unlock forecasts, live context, and delivery simulation.
+              </p>
+              <button className="btn" onClick={() => setTab("projects")}>
+                Register first project
+              </button>
+            </section>
           )}
           <footer className="footer">
             PREDICT-GRID · Research prototype · Browser-local projects · Scores
